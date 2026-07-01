@@ -1,0 +1,50 @@
+include:
+  - project: 'mobicom2/its/mobicom-pipeline-jobs'
+    file: 'test/java-code-quality.yml'
+    ref: 'latest'
+  - project: 'mobicom2/its/mobicom-pipeline-jobs'
+    file: 'code-build/java-warjar-code-build-shellrunner-jdk1.8.yml'
+    ref: 'latest'
+  - project: 'mobicom2/its/mobicom-pipeline-jobs'
+    file: 'build/build-docker2.yml'
+    ref: 'latest'
+  - project: 'mobicom2/its/mobicom-pipeline-jobs'
+    file: 'deploy/humanitec-deploy.yml'
+    ref: 'latest'
+
+variables:
+  CI_REGISTRY_IMAGE: "10.13.5.60:8082/repository/docker-private/wildfly/monpay-cib" 
+  APP_NAME: monpay-cib
+  EFS_TARGET_DIR: "/mnt/efs-tokyo/snap/newcib-al2023-asg/target"
+  WARNAME: "CIB.war"
+
+stages:
+  - test
+  - code-build
+  - build
+  - publish
+  - deploy
+
+publish_to_efs:
+  stage: publish
+  needs:
+    - job: code-build
+      artifacts: true
+  script:
+    - echo "==== PUBLISH TO EFS START ===="
+    - export WARPATH="$CI_PROJECT_DIR/target/$WARNAME"
+    - echo "Copy from $WARPATH to $EFS_TARGET_DIR/$WARNAME"
+    - mkdir -p "$EFS_TARGET_DIR"
+    - cp -f "$WARPATH" "$EFS_TARGET_DIR/$WARNAME"
+    - echo "Copied $WARPATH -> $EFS_TARGET_DIR/$WARNAME"
+    - echo "==== PUBLISH TO EFS DONE ===="
+    - echo "==== CALLING AWS LAMBDA FOR ROLLING UPDATE ===="
+    - |
+      curl -sS --fail -X POST "https://ivfkvych4cr4pe5sql3rnqai3y0qxayo.lambda-url.ap-northeast-3.on.aws" \
+        -H "Content-Type: application/json" \
+        -d "{\"app\":\"$APP_NAME\",\"war\":\"$WARNAME\",\"branch\":\"$CI_COMMIT_BRANCH\",\"pipeline_id\":\"$CI_PIPELINE_ID\"}"
+    - echo "==== LAMBDA CALL DONE ===="
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+  tags:
+    - monpay-runner1
